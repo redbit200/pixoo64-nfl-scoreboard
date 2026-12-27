@@ -29,6 +29,11 @@ Use the program only on your home network: anyone on it can open the remote, and
 Settings are saved in `config.json`. `pregame_minutes` and `final_minutes` can only be changed there;
 restart afterwards.
 
+## Add it to your home screen
+
+- **iPhone or iPad:** open the page in Safari, tap Share, then Add to Home Screen.
+- **Android:** open the page in Chrome, tap the menu, then Add to Home screen.
+
 ## Team logos
 
 None are included. On the remote, pick a team under **Team logos** and choose an image. PNGs with a

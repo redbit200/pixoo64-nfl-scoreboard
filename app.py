@@ -413,6 +413,10 @@ class Board:
 
 def make_handler(board):
     page = (HERE / "remote.html").read_bytes()
+    # read once at startup, so only these exact files can ever be served
+    kinds = {".png": "image/png", ".webmanifest": "application/manifest+json"}
+    static = {f"/icons/{p.name}": (p.read_bytes(), kinds[p.suffix])
+              for p in (HERE / "icons").glob("*") if p.suffix in kinds}
 
     class Handler(BaseHTTPRequestHandler):
         def reply(self, code, body, kind="application/json"):
@@ -429,6 +433,8 @@ def make_handler(board):
             path = self.path.split("?")[0]
             if path == "/":
                 self.reply(200, page, "text/html; charset=utf-8")
+            elif path in static:
+                self.reply(200, *static[path])
             elif path == "/state":
                 self.reply(200, board.state())
             elif path == "/preview.gif":
