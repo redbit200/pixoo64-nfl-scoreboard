@@ -2,6 +2,9 @@
 
 Live NFL scores and animations on a Divoom Pixoo 64, controlled from your phone.
 
+You need a Pixoo 64 and a Raspberry Pi (or similar Debian or Ubuntu computer) that stays on,
+on the same Wi-Fi. This is an unofficial fan project, not affiliated with the NFL, ESPN or Divoom.
+
 ## Install on the Pi
 
 ```
@@ -15,10 +18,12 @@ Use the program only on your home network: anyone on it can open the remote, and
 
 ## Using it
 
-- **My team** follows the Colts: it comes on 30 minutes before kickoff and leaves 15 minutes after the final.
+- **My team** follows one team, the Colts until you pick yours under Settings: it comes on 30 minutes before kickoff and leaves 15 minutes after the final.
 - **Tap any game** to switch to it. When it ends, the board goes back to My team.
+- **Red Zone** follows every live game. It jumps to any team inside the 20, splits the screen for two,
+  and plays the animation for every touchdown. Otherwise it lists all the live games.
 - **Clock** gives the Pixoo back to its normal face.
-- **Practice** plays a two-minute fake game, so you can see everything without a live one.
+- **Practice** plays made-up games, one for each mode, so you can see everything without a live one.
 - **TV delay** holds scores back so the board doesn't spoil the play. Start around 30 seconds for streaming.
 
 Settings are saved in `config.json`. `pregame_minutes` and `final_minutes` can only be changed there;

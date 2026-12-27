@@ -20,8 +20,25 @@ def _post(url, body, timeout):
 def find():
     """Ask Divoom's lookup service which of its devices share this network."""
     devices = _post(FIND_URL, {}, 10).get("DeviceList") or []
-    devices.sort(key=lambda d: "64" not in str(d.get("DeviceName", "")))
-    return devices[0].get("DevicePrivateIP", "") if devices else ""
+    for d in devices:
+        if is_pixoo64(d) and d.get("DevicePrivateIP"):
+            return d["DevicePrivateIP"]
+    if devices:
+        seen = ", ".join(f"{d.get('DeviceName', '?')} at {d.get('DevicePrivateIP', '?')}" for d in devices)
+        raise OSError(f"found {seen}, but couldn't tell if that's a Pixoo 64. "
+                      "If it is, enter its IP address below")
+    return ""
+
+
+def is_pixoo64(device):
+    """Never guess: other Divoom devices on the network must be left alone."""
+    name = str(device.get("DeviceName", "")).lower().replace(" ", "").replace("-", "")
+    if "pixoo64" in name:
+        return True
+    try:
+        return 90 <= int(device.get("Hardware")) <= 99     # the Pixoo 64's hardware numbers
+    except (TypeError, ValueError):
+        return False
 
 
 def make_gif(frames, ms=100):

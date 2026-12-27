@@ -24,7 +24,7 @@ PORT = int(os.environ.get("PIXOO_NFL_PORT", 8064))
 DEFAULTS = {
     "pixoo_ip": "",            # blank = look it up
     "team": "IND",             # the team "Auto" follows
-    "show": "auto",            # auto, off, or a game id
+    "show": "auto",            # auto, redzone, off, or a game id
     "delay": 0,                # seconds to hold scores back to match your TV
     "brightness": None,        # None = leave the Pixoo's own setting alone
     "celebrate": "both",       # both, or mine (only your team's plays)
@@ -32,6 +32,9 @@ DEFAULTS = {
     "final_minutes": 15,
 }
 ANIMATION_SECONDS = {"td": 10, "fg": 8, "win": 25, "pat": 4}
+RED_ZONE_HOLD = 15                 # least seconds to stay on a game
+RED_ZONE_GRACE = 12                # ride out short gaps in the feed during a drive
+PAGE_SECONDS = 8
 KINDS = ("td", "fg", "int", "fumble", "safety", "two", "pat", "win")
 
 
@@ -48,12 +51,13 @@ def clean(key, v):
         return v
     if key == "team":
         v = str(v).strip().upper()
-        if not re.fullmatch(r"[A-Z]{2,3}", v):
-            raise ValueError("Use a team abbreviation like IND")
+        v = scores.ALIASES.get(v, v)
+        if v not in scores.TEAMS:
+            raise ValueError(f"{v or 'Blank'} isn't an NFL team abbreviation")
         return v
     if key == "show":
         v = str(v)
-        if not re.fullmatch(r"auto|off|demo|\d+", v):
+        if not re.fullmatch(r"auto|redzone|off|demo|rzdemo|\d+", v):
             raise ValueError("Unknown game")
         return v
     if key == "celebrate":
@@ -72,19 +76,25 @@ class Board:
         self.lock = threading.RLock()
         self.cfg = dict(DEFAULTS)
         try:
-            for k, v in json.loads(CONFIG.read_text()).items():
-                if k in DEFAULTS:
-                    self.cfg[k] = clean(k, v)
+            saved = json.loads(CONFIG.read_text())
         except FileNotFoundError:
-            pass
-        except (ValueError, TypeError) as e:
-            log("config.json has a problem, using defaults for the rest:", e)
-        if self.cfg["show"] == "demo":
+            saved = {}
+        except ValueError as e:
+            log("can't read config.json, using defaults:", e)
+            saved = {}
+        for k, v in saved.items():
+            if k in DEFAULTS:
+                try:
+                    self.cfg[k] = clean(k, v)
+                except (ValueError, TypeError) as e:
+                    log(f"ignoring {k} in config.json:", e)
+        if self.cfg["show"] in ("demo", "rzdemo"):
             self.cfg["show"] = "auto"
         self.looks = deque()              # (time seen, games) waiting out the delay
         self.games = []                   # what the viewer is allowed to know now
         self.current = None               # game on screen
         self.finals = {}                  # game id -> when its final went up
+        self.reset_red_zone()
         self.queue = deque()              # animations waiting to play
         self.demo_start = 0
         self.feed_error = self.pixoo_error = ""
@@ -105,8 +115,10 @@ class Board:
             new = {k: clean(k, v) for k, v in changes.items() if k in DEFAULTS}
             if "show" in new:
                 self.queue.clear()
-                if new["show"] == "demo":
+                if new["show"] in ("demo", "rzdemo"):
                     self.demo_start = time.time()
+                self.reset_red_zone()
+                self.rz_day = datetime.now().date()
                 self.current = None
                 self.finals.pop(new["show"], None)
             if "pixoo_ip" in new and new["pixoo_ip"] != self.cfg["pixoo_ip"]:
@@ -123,7 +135,7 @@ class Board:
 
     def test(self, kind):
         with self.lock:
-            g = self.current or scores.practice(time.time())
+            g = self.current or scores.practice(time.time(), self.cfg["team"])
             side = "away" if g["away"]["abbr"] == self.cfg["team"] else "home"
             self.queue.append((kind, side, g))
 
@@ -156,7 +168,7 @@ class Board:
                 self.cfg["show"] = "auto"
                 self.save()
             else:
-                return scores.practice(self.demo_start)
+                return scores.practice(self.demo_start, self.cfg["team"])
         elif show != "auto":
             g = next((g for g in games if g["id"] == show), None)
             if g and not self.expired(g):
@@ -183,6 +195,14 @@ class Board:
 
     def step(self, games):
         """Move on to a newer look at the scores and queue any celebrations."""
+        if self.cfg["show"] == "rzdemo":
+            if time.time() - self.demo_start <= scores.REDZONE_DEMO_LENGTH:
+                return self.step_red_zone(scores.practice_redzone(self.demo_start))
+            self.cfg["show"] = "auto"
+            self.save()
+            self.reset_red_zone()
+        if self.cfg["show"] == "redzone":
+            return self.step_red_zone(games)
         old = self.current
         if old and old["state"] == "in":
             g = next((g for g in games if g["id"] == old["id"]), None)
@@ -197,6 +217,64 @@ class Board:
             log("play:", kind, new[side]["abbr"], new["away"]["score"], new["home"]["score"])
             self.queue.append((kind, side, new))
         self.current = new
+
+    # ---- Red Zone: follows every live game and jumps to whoever is about to score
+    def reset_red_zone(self):
+        self.rz_games, self.rz_focus, self.rz_since, self.rz_seen = {}, [], 0, {}
+        self.rz_day = None                # the day someone switched it on
+
+    def step_red_zone(self, games):
+        now = time.time()
+        by_id = {g["id"]: g for g in games}
+        for g in games:
+            for kind, side in scores.big_plays(self.rz_games.get(g["id"]), g):
+                if kind == "td":
+                    log("red zone: touchdown", g[side]["abbr"])
+                    self.queue.append((kind, side, g))
+                    self.rz_focus = [g["id"]]          # then stay for the new score
+                    self.rz_since = now + ANIMATION_SECONDS["td"]
+        self.rz_games = by_id
+        self.current = None
+        hot = sorted((g for g in games if scores.in_red_zone(g)), key=scores.to_goal)
+        for g in hot:
+            self.rz_seen[g["id"]] = now
+        focus = [i for i in self.rz_focus if i in by_id]
+        if now - self.rz_since >= RED_ZONE_HOLD:
+            focus = [i for i in focus if now - self.rz_seen.get(i, 0) < RED_ZONE_GRACE
+                     and by_id[i]["state"] == "in"]
+        for g in hot:
+            if len(focus) < 2 and g["id"] not in focus:
+                focus.append(g["id"])
+        if focus != self.rz_focus:
+            self.rz_focus, self.rz_since = focus, max(now, self.rz_since)
+
+    def red_zone_image(self):
+        games = [self.rz_games[i] for i in self.rz_focus if i in self.rz_games]
+        hot = [g for g in self.rz_games.values() if scores.in_red_zone(g)]
+        more = sum(g["id"] not in self.rz_focus for g in hot)
+        if len(games) == 2:
+            return draw.red_split(*games, more)
+        if games:
+            g = games[0]
+            return draw.red_single(g, more) if g in hot else draw.scoreboard(g, self.kickoff(g))
+        order = lambda g: (g["start"], g["id"])
+        live = sorted((g for g in self.rz_games.values() if g["state"] == "in"), key=order)
+        if len(live) == 1:
+            return draw.scoreboard(live[0])
+        rows = live
+        if not rows:                      # nothing on yet: today's kickoffs
+            now, today = time.time(), datetime.now().date()
+            rows = sorted((g for g in self.rz_games.values() if g["state"] == "pre"
+                           and datetime.fromtimestamp(g["start"]).date() == today), key=order)
+            soon = rows and rows[0]["start"] - now < self.cfg["pregame_minutes"] * 60
+            if not rows or not (soon or self.rz_day == today):
+                return None
+        pages = -(-len(rows) // draw.PER_PAGE)
+        p = int(time.time() / PAGE_SECONDS) % pages
+        size = -(-len(rows) // pages)     # split evenly, so no page has a lone game
+        rows = rows[p * size:(p + 1) * size]
+        times = {g["id"]: self.kickoff(g).partition("|")[2] for g in rows}
+        return draw.board(rows, times, pages == 1 and len(rows) <= 4)
 
     # ---- output
     @staticmethod
@@ -291,6 +369,10 @@ class Board:
                 self.step(self.games)
             job = self.queue.popleft() if self.queue else None
             g = self.current
+            if self.cfg["show"] in ("redzone", "rzdemo"):
+                im = self.red_zone_image()
+            else:
+                im = draw.scoreboard(g, self.kickoff(g)) if g else None
         if job:
             kind, side, at = job
             self.animate(draw.celebration(kind, at[side], at))
@@ -300,11 +382,10 @@ class Board:
                 pass
             self.last_sent = None
             return
-        if g is None:
+        if im is None:
             if self.last_sent != "released" and time.time() >= self.retry_at and self.release():
                 self.last_sent = "released"
             return
-        im = draw.scoreboard(g, self.kickoff(g))
         raw = im.tobytes()
         if raw != self.last_sent and time.time() >= self.retry_at:
             self.last_sent = raw
@@ -324,7 +405,8 @@ class Board:
                               **{s: {"abbr": g[s]["abbr"], "name": g[s]["name"], "score": g[s]["score"],
                                      "color": "#%02x%02x%02x" % draw.palette(g[s])[0]}
                                  for s in ("away", "home")}})
-            return {"cfg": self.cfg, "games": games, "current": self.current and self.current["id"],
+            return {"cfg": self.cfg, "games": games, "showing": [self.current["id"]] if self.current else list(self.rz_focus),
+                    "teams": {k: v[0] for k, v in sorted(scores.TEAMS.items(), key=lambda t: t[1][0])},
                     "logos": logos.names(),
                     "feed_error": self.feed_error, "pixoo_error": self.pixoo_error}
 

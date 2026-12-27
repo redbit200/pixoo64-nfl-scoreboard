@@ -5,10 +5,11 @@ import random
 from PIL import Image, ImageDraw
 
 import logos
+from scores import to_goal
 
 SIZE = 64
 WHITE, BLACK = (255, 255, 255), (0, 0, 0)
-GREY, YELLOW, RED, GREEN = (120, 120, 120), (255, 210, 0), (255, 40, 30), (0, 90, 25)
+GREY, YELLOW, BRIGHT_RED, GREEN = (120, 120, 120), (255, 210, 0), (255, 40, 30), (0, 90, 25)
 FRAME_MS = 100
 
 # 3x5 pixel font: five rows per character, each row is 3 bits
@@ -173,8 +174,126 @@ def scoreboard(g, kickoff=""):
         text(d, 1, 41, period_name(g["period"]), YELLOW, 2)
         text(d, 63 - text_width(g["clock"], 2), 41, g["clock"], WHITE, 2)
         if g["down"]:
-            ctext(d, 53, g["down"], RED if g["redzone"] else WHITE)
+            ctext(d, 53, g["down"], BRIGHT_RED if g["redzone"] else WHITE)
         _field(d, g)
+    return im
+
+
+# ------------------------------------------------------------------ Red Zone
+
+RED = (200, 20, 20)
+
+
+def _short_down(g):
+    return g["down"].upper().replace("GOAL", "G")
+
+
+def _red_bar(d, more):
+    d.rectangle([0, 0, 63, 6], fill=RED)
+    text(d, 2, 1, "RED ZONE")
+    for i in range(min(more, 5)):             # one dot per game you can't see
+        d.rectangle([60 - i * 4, 2, 61 - i * 4, 4], fill=YELLOW)
+
+
+def _last_twenty(d, y, h, g):
+    """The final 20 yards, always driving to the right."""
+    d.rectangle([0, y, 63, y + h], fill=GREEN)
+    defense = g["home"] if g["ball"] == g["away"]["id"] else g["away"]
+    main, accent = palette(defense)
+    hidden = lum(main) < 40 or sum(abs(a - b) for a, b in zip(main, GREEN)) < 110
+    d.rectangle([54, y, 63, y + h], fill=accent if hidden else main)
+    x = lambda yards: round(53 - max(0, min(20, yards)) * 2.55)
+    for yards in (5, 10, 15, 20):
+        d.line([x(yards), y, x(yards), y + h], fill=(0, 140, 45))
+    n = to_goal(g)
+    if n is None or n > 20:
+        return
+    if 0 < g["distance"] < n:
+        d.line([x(n - g["distance"]), y, x(n - g["distance"]), y + h], fill=YELLOW)
+    _ball_icon(d, max(0, x(n) - 3), y + h // 2 - 2)
+
+
+def _red_row(im, d, y, team, has_ball):
+    main, accent = palette(team)
+    fg = ink(main)
+    d.rectangle([0, y, 63, y + 14], fill=main)
+    d.rectangle([0, y, 1, y + 14], fill=accent)
+    logo = logos.get(team["abbr"], 13)
+    if logo:
+        bg = logos.backing(logo, main)
+        if bg != main:
+            d.rectangle([2, y, 16, y + 14], fill=bg)
+        _paste_logo(im, logo, 9, y + 7)
+        text(d, 19, y + 5, team["abbr"], fg)
+    else:
+        text(d, 4, y + 3, team["abbr"], fg, 2)
+    if has_ball:
+        d.rectangle([34, y + 4, 41, y + 10], fill=BLACK)
+        _ball_icon(d, 35, y + 5)
+    s = str(team["score"])
+    text(d, 62 - text_width(s, 2), y + 3, s, fg, 2)
+
+
+def red_single(g, more=0):
+    im, d = new()
+    _red_bar(d, more)
+    for y, t in ((7, g["away"]), (23, g["home"])):
+        _red_row(im, d, y, t, g["ball"] == t["id"])
+    text(d, 1, 40, f"{period_name(g['period'])} {g['clock']}", YELLOW)
+    s = _short_down(g)
+    text(d, 63 - text_width(s), 40, s)
+    _last_twenty(d, 47, 16, g)
+    return im
+
+
+def red_split(a, b, more=0):
+    im, d = new()
+    _red_bar(d, more)
+    for y, g in ((7, a), (36, b)):
+        for x, t in ((0, g["away"]), (32, g["home"])):
+            main = palette(t)[0]
+            d.rectangle([x, y, x + 31, y + 8], fill=main)
+            text(d, x + 2, y + 2, t["abbr"], ink(main))
+            s = str(t["score"])
+            text(d, x + 30 - text_width(s), y + 2, s, ink(main))
+            if g["ball"] == t["id"]:
+                d.rectangle([x, y + 9, x + 31, y + 9], fill=YELLOW)
+        left = "HALFTIME" if g["halftime"] else "FINAL" if g["state"] == "post" \
+            else f"{period_name(g['period'])} {g['clock']}"
+        text(d, 1, y + 12, left, YELLOW)
+        s = _short_down(g)
+        text(d, 63 - text_width(s), y + 12, s)
+        _last_twenty(d, y + 18, 8, g)
+    d.line([0, 35, 63, 35], fill=RED)
+    return im
+
+
+PER_PAGE = 8
+
+
+def board(games, times=None, tall=False):
+    """Up to eight games at once; tall gives four or fewer a second line each."""
+    im, d = new()
+    step = 16 if tall else 8
+    top = (SIZE - step * len(games)) // 2
+    soft, grey = (200, 200, 200), (130, 130, 130)
+    for i, g in enumerate(games):
+        y = top + i * step + 1 + (1 if tall else 0)
+        a, h, pre = g["away"], g["home"], g["state"] == "pre"
+        for x, end, me, them in ((1, 23, a, h), (28, 50, h, a)):
+            ahead = not pre and me["score"] > them["score"]
+            text(d, x, y, me["abbr"], WHITE if ahead else soft)
+            if not pre:
+                s = str(me["score"])
+                text(d, end - text_width(s), y, s, YELLOW if ahead else soft)
+        when = (times or {}).get(g["id"], "") if pre else "HT" if g["halftime"] else period_name(g["period"])
+        text(d, 63 - text_width(when), y, when, grey)
+        if tall and not pre and not g["halftime"]:
+            text(d, 1, y + 7, g["clock"], grey)
+            s = _short_down(g)
+            text(d, 50 - text_width(s), y + 7, s, grey)
+        if tall and i:
+            d.line([0, y - 3, 63, y - 3], fill=(40, 40, 40))
     return im
 
 

@@ -25,8 +25,9 @@ label small{display:block;color:#a9b3ae}input,select{width:100%}input[type=range
 </style></head><body><main>
 <img id="pv" alt="What the Pixoo is showing">
 <div id="errs" role="status"></div>
-<div class="modes"><button data-show="auto">My team</button><button data-show="off">Clock</button><button data-show="demo">Practice</button></div>
+<div class="modes"><button data-show="auto">My team</button><button data-show="redzone">Red Zone</button><button data-show="off">Clock</button></div>
 <h2>Games this week</h2><div id="games">Loading games…</div>
+<h2>Practice with made-up games</h2><div class="tests"><button data-show="demo">One game</button><button data-show="rzdemo">Red Zone</button></div>
 <h2>Try an animation</h2><div class="tests" id="tests"></div>
 <h2>Team logos</h2>
 <label><span>Team</span><select id="lt"></select></label>
@@ -37,7 +38,7 @@ label small{display:block;color:#a9b3ae}input,select{width:100%}input[type=range
 <h2>Settings</h2>
 <label><span>TV delay: <span id="dv">0</span>s<small>Holds scores back so nothing gets spoiled</small></span><input type="range" id="delay" min="0" max="120" step="5"></label>
 <label><span>Brightness <span id="bv"></span></span><input type="range" id="brightness" min="5" max="100" step="5"></label>
-<label><span>My team<small>Abbreviation, like IND</small></span><input id="team" maxlength="3" autocapitalize="characters"></label>
+<label><span>My team</span><select id="team"></select></label>
 <label><span>Celebrate</span><select id="celebrate"><option value="both">Both teams</option><option value="mine">Only my team</option></select></label>
 <label><span>Pixoo IP address<small>Leave blank to find it automatically</small></span><input id="pixoo_ip" inputmode="decimal" placeholder="Automatic"></label>
 </main><script>
@@ -47,11 +48,13 @@ async function post(url,body){try{const r=await fetch(url,{method:'POST',headers
  const j=await r.json();msg=r.ok?'':j.error;if(r.ok)paint(j);else errs({})}catch(e){msg="Can't reach the scoreboard program";errs({})}}
 function errs(s){const a=[msg,s.feed_error,s.pixoo_error].filter(Boolean);$('errs').replaceChildren(...a.map(m=>el('div','err',m)))}
 let lk='';function paint(s){errs(s);
+ if(!$('team').options.length)$('team').append(...Object.entries(s.teams).map(([k,n])=>new Option(n,k)));
+ if(!$('lt').options.length){$('lt').append(...Object.entries(s.teams).map(([k,n])=>new Option(n,k)));$('lt').value=s.cfg.team}
  const nk=s.logos.join();if(nk!==lk){lk=nk;$('ll').replaceChildren(...s.logos.map(t=>{const b=el('button',0,t+' ✕');b.setAttribute('aria-label','Remove '+t+' logo');b.onclick=()=>post('/logo/remove',{team:t});return b}))}
  document.querySelectorAll('[data-show]').forEach(b=>{b.classList.toggle('on',b.dataset.show===s.cfg.show);b.setAttribute('aria-pressed',b.dataset.show===s.cfg.show)});
- const key=JSON.stringify([s.games,s.cfg.show,s.current]);
+ const key=JSON.stringify([s.games,s.cfg.show,s.showing]);
  if(key!==gamesKey){gamesKey=key;const focus=document.activeElement?.dataset?.game;
-  $('games').replaceChildren(...(s.games.length?s.games.map(g=>{const on=s.current===g.id;const b=el('button','game '+(on?'on ':'')+(g.state==='in'?'live':''));b.dataset.game=g.id;b.setAttribute('aria-pressed',on);
+  $('games').replaceChildren(...(s.games.length?s.games.map(g=>{const on=s.showing.includes(g.id);const b=el('button','game '+(on?'on ':'')+(g.state==='in'?'live':''));b.dataset.game=g.id;b.setAttribute('aria-pressed',on);
    const l=el('span');for(const t of [g.away,g.home]){const r=el('span','t');const i=el('i');i.style.background=t.color;r.append(i,t.abbr);if(g.state!=='pre')r.append(el('b',0,t.score));l.append(r)}
    b.append(l,el('span','when',g.when));b.setAttribute('aria-label',`${g.away.name} at ${g.home.name}, ${g.when}`);b.onclick=()=>post('/settings',{show:g.id});return b}):[el('p',0,'No games to show yet.')]));
   if(focus)document.querySelector(`[data-game="${focus}"]`)?.focus()}
@@ -66,7 +69,7 @@ async function loop(){try{paint(await(await fetch('/state')).json())}catch(e){er
 let last='';async function pv(){try{const b=await(await fetch('/preview.gif')).blob();const k=b.size+':'+Array.from(new Uint8Array(await crypto_(b))).join();if(k!==last){last=k;const u=URL.createObjectURL(b),o=$('pv').src;$('pv').src=u;if(o)URL.revokeObjectURL(o)}}catch(e){}setTimeout(pv,1000)}
 async function crypto_(b){const a=new Uint8Array(await b.arrayBuffer());let h=0;for(const x of a)h=(h*31+x)|0;return new Int32Array([h]).buffer}
 const TEAMS='ARI ATL BAL BUF CAR CHI CIN CLE DAL DEN DET GB HOU IND JAX KC LAC LAR LV MIA MIN NE NO NYG NYJ PHI PIT SEA SF TB TEN WSH'.split(' ');
-$('lt').append(...TEAMS.map(t=>new Option(t,t)));$('lt').value='IND';$('lb').onclick=()=>$('lf').click();
+$('lb').onclick=()=>$('lf').click();
 async function shrink(f){const u=URL.createObjectURL(f);try{const i=new Image();i.src=u;await i.decode();const w=i.naturalWidth||256,h=i.naturalHeight||256,k=256/Math.max(w,h),c=document.createElement('canvas');
  c.width=Math.max(1,Math.round(w*k));c.height=Math.max(1,Math.round(h*k));const x=c.getContext('2d');x.imageSmoothingQuality='high';x.drawImage(i,0,0,c.width,c.height);return await new Promise(r=>c.toBlob(r,'image/png'))}finally{URL.revokeObjectURL(u)}}
 $('lf').onchange=async e=>{const fs=[...e.target.files],bad=[];let s;for(const f of fs){const n=f.name.replace(/\.[^.]*$/,'').toUpperCase(),t=TEAMS.includes(n)&&fs.length>1?n:fs.length===1?$('lt').value:'';
