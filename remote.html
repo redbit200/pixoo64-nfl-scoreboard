@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Pixoo NFL</title>
+<style>
+:root{color-scheme:dark}
+*{box-sizing:border-box}
+body{margin:0;background:#101312;color:#eef1ee;font:16px/1.4 system-ui,sans-serif}
+main{max-width:460px;margin:auto;padding:16px 16px 48px}
+#pv{display:block;width:min(100%,260px);aspect-ratio:1;margin:0 auto 12px;border:8px solid #242928;border-radius:10px;image-rendering:pixelated;background:#000}
+.err{background:#4a1d18;padding:10px 12px;border-radius:8px;margin:8px 0;overflow-wrap:anywhere}
+h2{font-size:15px;margin:26px 0 8px;color:#a9b3ae;font-weight:600}
+button,input,select{font:inherit;color:inherit;background:#1d2221;border:1px solid #37403d;border-radius:8px;min-height:44px;padding:8px 12px}
+button{cursor:pointer}button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid #ffd200;outline-offset:2px}
+.modes{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+.on{border-color:#ffd200;box-shadow:inset 0 0 0 1px #ffd200}
+.game{display:grid;grid-template-columns:1fr auto;gap:4px 12px;width:100%;text-align:left;margin-bottom:8px;align-items:center}
+.t{display:flex;align-items:center;gap:8px;font-weight:600}.t i{width:12px;height:12px;border-radius:3px;border:1px solid #fff5}
+.t b{margin-left:auto;font-variant-numeric:tabular-nums}
+.when{color:#a9b3ae;font-size:14px;min-width:86px;text-align:right}.live .when{color:#ffd200}
+.tests{display:grid;grid-template-columns:repeat(auto-fit,minmax(125px,1fr));gap:8px}
+label{display:grid;grid-template-columns:1fr 150px;align-items:center;gap:12px;margin:10px 0}
+#ll{display:flex;flex-wrap:wrap;gap:8px}.hint{color:#a9b3ae;font-size:14px;margin:4px 0 10px}
+label small{display:block;color:#a9b3ae}input,select{width:100%}input[type=range]{padding:0}
+</style></head><body><main>
+<img id="pv" alt="What the Pixoo is showing">
+<div id="errs" role="status"></div>
+<div class="modes"><button data-show="auto">My team</button><button data-show="off">Clock</button><button data-show="demo">Practice</button></div>
+<h2>Games this week</h2><div id="games">Loading games…</div>
+<h2>Try an animation</h2><div class="tests" id="tests"></div>
+<h2>Team logos</h2>
+<label><span>Team</span><select id="lt"></select></label>
+<label><span>Image<small>PNG with a clear background works best</small></span><button id="lb">Choose image</button></label>
+<input type="file" id="lf" accept="image/*" multiple hidden>
+<p class="hint">Adding several at once? Name each file after its team, like IND.png.</p>
+<div id="ll"></div>
+<h2>Settings</h2>
+<label><span>TV delay: <span id="dv">0</span>s<small>Holds scores back so nothing gets spoiled</small></span><input type="range" id="delay" min="0" max="120" step="5"></label>
+<label><span>Brightness <span id="bv"></span></span><input type="range" id="brightness" min="5" max="100" step="5"></label>
+<label><span>My team<small>Abbreviation, like IND</small></span><input id="team" maxlength="3" autocapitalize="characters"></label>
+<label><span>Celebrate</span><select id="celebrate"><option value="both">Both teams</option><option value="mine">Only my team</option></select></label>
+<label><span>Pixoo IP address<small>Leave blank to find it automatically</small></span><input id="pixoo_ip" inputmode="decimal" placeholder="Automatic"></label>
+</main><script>
+const $=id=>document.getElementById(id);let gamesKey='',msg='';
+const el=(t,c,x)=>{const e=document.createElement(t);if(c)e.className=c;if(x!=null)e.textContent=x;return e};
+async function post(url,body){try{const r=await fetch(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+ const j=await r.json();msg=r.ok?'':j.error;if(r.ok)paint(j);else errs({})}catch(e){msg="Can't reach the scoreboard program";errs({})}}
+function errs(s){const a=[msg,s.feed_error,s.pixoo_error].filter(Boolean);$('errs').replaceChildren(...a.map(m=>el('div','err',m)))}
+let lk='';function paint(s){errs(s);
+ const nk=s.logos.join();if(nk!==lk){lk=nk;$('ll').replaceChildren(...s.logos.map(t=>{const b=el('button',0,t+' ✕');b.setAttribute('aria-label','Remove '+t+' logo');b.onclick=()=>post('/logo/remove',{team:t});return b}))}
+ document.querySelectorAll('[data-show]').forEach(b=>{b.classList.toggle('on',b.dataset.show===s.cfg.show);b.setAttribute('aria-pressed',b.dataset.show===s.cfg.show)});
+ const key=JSON.stringify([s.games,s.cfg.show,s.current]);
+ if(key!==gamesKey){gamesKey=key;const focus=document.activeElement?.dataset?.game;
+  $('games').replaceChildren(...(s.games.length?s.games.map(g=>{const on=s.current===g.id;const b=el('button','game '+(on?'on ':'')+(g.state==='in'?'live':''));b.dataset.game=g.id;b.setAttribute('aria-pressed',on);
+   const l=el('span');for(const t of [g.away,g.home]){const r=el('span','t');const i=el('i');i.style.background=t.color;r.append(i,t.abbr);if(g.state!=='pre')r.append(el('b',0,t.score));l.append(r)}
+   b.append(l,el('span','when',g.when));b.setAttribute('aria-label',`${g.away.name} at ${g.home.name}, ${g.when}`);b.onclick=()=>post('/settings',{show:g.id});return b}):[el('p',0,'No games to show yet.')]));
+  if(focus)document.querySelector(`[data-game="${focus}"]`)?.focus()}
+ for(const k of ['delay','brightness','team','celebrate','pixoo_ip'])if(document.activeElement!==$(k))$(k).value=s.cfg[k]??(k==='brightness'?100:'');
+ if(document.activeElement!==$('delay'))$('dv').textContent=s.cfg.delay;
+ if(document.activeElement!==$('brightness'))$('bv').textContent=s.cfg.brightness==null?'(unchanged)':s.cfg.brightness+'%'}
+document.querySelectorAll('[data-show]').forEach(b=>b.onclick=()=>post('/settings',{show:b.dataset.show}));
+for(const [k,n] of [['td','Touchdown'],['fg','Field goal'],['int','Interception'],['fumble','Fumble'],['safety','Safety'],['two','2-point'],['pat','Extra point'],['win','Win']]){const b=el('button',0,n);b.onclick=()=>post('/test',{kind:k});$('tests').append(b)}
+for(const k of ['delay','brightness','team','celebrate','pixoo_ip'])$(k).onchange=e=>{const v=e.target.value;post('/settings',{[k]:e.target.type==='range'?+v:v});if(e.target.type==='range')e.target.blur()};
+$('delay').oninput=e=>$('dv').textContent=e.target.value;$('brightness').oninput=e=>$('bv').textContent=e.target.value+'%';
+async function loop(){try{paint(await(await fetch('/state')).json())}catch(e){errs({feed_error:"Can't reach the scoreboard program. Is the Pi on?"})}setTimeout(loop,2000)}
+let last='';async function pv(){try{const b=await(await fetch('/preview.gif')).blob();const k=b.size+':'+Array.from(new Uint8Array(await crypto_(b))).join();if(k!==last){last=k;const u=URL.createObjectURL(b),o=$('pv').src;$('pv').src=u;if(o)URL.revokeObjectURL(o)}}catch(e){}setTimeout(pv,1000)}
+async function crypto_(b){const a=new Uint8Array(await b.arrayBuffer());let h=0;for(const x of a)h=(h*31+x)|0;return new Int32Array([h]).buffer}
+const TEAMS='ARI ATL BAL BUF CAR CHI CIN CLE DAL DEN DET GB HOU IND JAX KC LAC LAR LV MIA MIN NE NO NYG NYJ PHI PIT SEA SF TB TEN WSH'.split(' ');
+$('lt').append(...TEAMS.map(t=>new Option(t,t)));$('lt').value='IND';$('lb').onclick=()=>$('lf').click();
+async function shrink(f){const u=URL.createObjectURL(f);try{const i=new Image();i.src=u;await i.decode();const w=i.naturalWidth||256,h=i.naturalHeight||256,k=256/Math.max(w,h),c=document.createElement('canvas');
+ c.width=Math.max(1,Math.round(w*k));c.height=Math.max(1,Math.round(h*k));const x=c.getContext('2d');x.imageSmoothingQuality='high';x.drawImage(i,0,0,c.width,c.height);return await new Promise(r=>c.toBlob(r,'image/png'))}finally{URL.revokeObjectURL(u)}}
+$('lf').onchange=async e=>{const fs=[...e.target.files],bad=[];let s;for(const f of fs){const n=f.name.replace(/\.[^.]*$/,'').toUpperCase(),t=TEAMS.includes(n)&&fs.length>1?n:fs.length===1?$('lt').value:'';
+ if(!t){bad.push(f.name+' (name it after a team)');continue}
+ try{const r=await fetch('/logo/'+t,{method:'POST',headers:{'Content-Type':'image/png'},body:await shrink(f)});const j=await r.json();if(r.ok)s=j;else bad.push(f.name+' ('+j.error+')')}catch(x){bad.push(f.name+" (couldn't read it)")}}
+ e.target.value='';msg=bad.length?'Not added: '+bad.join(', '):'';if(s)paint(s);else errs({})};
+loop();pv();
+</script></body></html>
